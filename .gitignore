@@ -63,3 +63,7 @@ identifiers.csv
 
 # data folder
 data/
+
+# Extras
+phase2-qualtrics/
+*.zip

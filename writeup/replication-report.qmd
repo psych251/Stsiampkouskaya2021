@@ -91,6 +91,24 @@ sd_y    <- original$b_more * sd_x / original$beta_more         # within-level SD
 var_exp <- var(c(0, original$b_more, original$b_less)) * (2/3) # variance explained by condition (~352)
 sd_res  <- sqrt(sd_y^2 - var_exp)                              # within-person residual SD (~26.1)
 original_dz <- original$b_more / (sqrt(2) * sd_res)            # paired effect size (~0.47)
+
+# Caveat (Phase 1 robustness check): the original's published numbers imply that sd_y (~32.1)
+# is the TOTAL SD of high-arousal positive affect (within + between person), not the
+# within-person SD assumed above. If so, sd_res overstates the original's within-person
+# residual SD, original_dz (preregistered, used for power) is an underestimate, and the
+# approximate interval below is too wide. Both are kept as derived; see Replication assessment.
+#
+# The paper reports the key effect as posterior p = 0.000 with no interval, so an approximate
+# 95% interval is built the same way: treat more-vs-expected as a paired contrast with the
+# residual SD above. Slider points, then rescaled to the standardised beta.
+se_b_key <- sqrt(2) * sd_res / sqrt(original$n)                       # ~2.34 points
+t_crit   <- qt(0.975, df = original$n - 1)
+original_key_ci <- tibble(
+  b_low     = original$b_more - t_crit * se_b_key,                    # ~12.9
+  b_high    = original$b_more + t_crit * se_b_key,                    # ~22.1
+  beta_low  = b_low  * original$beta_more / original$b_more,          # ~0.19
+  beta_high = b_high * original$beta_more / original$b_more           # ~0.32
+)
 ```
 
 ::: {.callout-note appearance="simple" icon=false}
@@ -98,7 +116,8 @@ original_dz <- original$b_more / (sqrt(2) * sd_res)            # paired effect s
 
 - **Original paper:** Stsiampkouskaya, K., Joinson, A., Piwek, L., & Ahlbom, C.-P. (2021). Emotional responses to likes and comments regulate posting frequency and content change behaviour on social media: An experimental study and mediation model. Computers in Human Behavior, 124, 106940. https://doi.org/10.1016/j.chb.2021.106940
 - **Preregistration:** [OSF registration](https://osf.io/mg7ak/overview?view_only=5ff15b94ecda430f94c563e4322a44bc) *(registered 2026-11-04, before final data collection)*
-- **Live experiment:** <https://stanforduniversity.qualtrics.com/jfe/form/SV_0vaRIrjek5Xb4Zo>
+- **Live experiment phase 1:** <https://stanforduniversity.qualtrics.com/jfe/form/SV_0vaRIrjek5Xb4Zo>
+- **Live experiment phase 2:** <https://stanforduniversity.qualtrics.com/jfe/form/SV_cXQQ2TtqwYXZoNw>
 - **Repository:** <https://github.com/psych251/Stsiampkouskaya2021> (experiment code, data, and this report)
 :::
 
@@ -122,6 +141,9 @@ tools, replace the table with a sentence saying so.
 - Pilot A stage: I used Claude to assist me with the power analysis calculation in the Methods section, and to generate the code to run the path analysis model in R in the Results section. 
 - Pilot B stage: I used Claude to refactor the Pilot A data analysis code into functions, add the Pilot B data analysis code, and explain the difference between the Mplus and R models.
 - Pre-registration stage: I used Claude to rewrite the data analysis code from using brms to rstan (following TA feedback), explain the differences in this model compared to the Mplus model, and restructure the report to follow the template's results section setup.
+- Phase 1 writeup stage: I used Claude to suggest ideas for the extension (best practices upgrade) phase and discuss how many participants I need for phase 2.
+- Phase 2 proposal stage: I used Claude to derive the approximate credible intervals from the original study for the tables and Figure 2, check my paragraphs (explaining the difference in how I calculate statistical significance compared to the original authors) for correctness, and explain how to modify my Qualtrics survey for my extension.
+- Phase 1 robustness review stage: I used Claude to run an adversarial protocol review, correct the scales according to the review report (by modifying the code and rerunning the analysis), and help me explain the changes. The review can be found in phase1-robustness-review.md.
 
 I wrote all of the text in this report myself. AI tools were not used to write, rewrite or paraphrase it, and were not used to generate, alter, or impute any participant data. I take full responsibility for the content of this report, including any errors introduced by AI tools.
 
@@ -365,16 +387,34 @@ effect_tables <- function(model) {
   ))
 }
 
-# ---- Standardised coefficients for Figure 4 ----------------------------------------------
-fig4_paths <- function(model, dat) {
+# ---- Coefficients for Figure 4 ------------------------------------------------------------
+# scale = "original": on the same scales as the paper, worked out from its published numbers
+#   (Phase 1 robustness check). The original's Tables 3-5 imply that the emotions were
+#   standardised by their TOTAL SD (within + between: about 32 points for high-arousal
+#   positive, from both b x 0.471 / beta for each condition), while the outcomes were
+#   standardised by their WITHIN-person SD (Table 5 direct paths give about 1.07 for content
+#   change and 1.11 for posting frequency, matching this model's within-person SDs). Table 6's
+#   indirect effects equal Table 3's a x Table 5's UNSTANDARDISED b (17.521 x 0.008 = 0.140),
+#   so the indirect paths here are raw a x b.
+# scale = "within": the preregistered computation, with every variable standardised by its
+#   within-person SD and the indirect effects as a x b / SD(outcome).
+fig4_paths <- function(model, dat, scale = c("original", "within")) {
+  scale <- match.arg(scale)
   dr <- model$draws
 
-  # Within-level SDs (the paper standardised at the within level). The emotion and outcome SDs
-  # are model-implied and computed in Stan, one value per posterior draw; for the probit
-  # outcomes this is the SD of the latent response, whose residual variance is fixed at 1.
+  # Within-level SDs. The emotion and outcome SDs are model-implied and computed in Stan, one
+  # value per posterior draw; for the probit outcomes this is the SD of the latent response,
+  # whose residual variance is fixed at 1.
   sd_x <- c(more = sd(dat$more), less = sd(dat$less))
   sd_e <- map(set_names(em), \(e) dr[[paste0("sdw_", e)]])
   sd_y <- map(set_names(outs), \(o) dr[[paste0("sdw_", o)]])
+  if (scale == "original") {
+    # Total SD of each emotion: within-person SD plus the between-person SD of its latent
+    # person mean (tau[1:4], in the same order as em)
+    tau  <- as.matrix(model$stanfit, pars = "tau")
+    sd_e <- imap(sd_e, \(s, e) sqrt(s^2 + tau[, match(e, em)]^2))
+  }
+  b_den <- if (scale == "original") map(sd_y, \(s) 1) else sd_y
 
   # Posterior median, 95% credible interval, one-tailed posterior p, and significance:
   # ** = 99% interval excludes 0, * = 95% interval excludes 0
@@ -394,11 +434,12 @@ fig4_paths <- function(model, dat) {
     # a paths: engagement -> emotion (standardised on both sides)
     expand_grid(type = "a", cond = c("more", "less"), node = em) |>
       mutate(res = map2(cond, node, \(cd, e) summ(coef(e, cd) * sd_x[[cd]] / sd_e[[e]]))),
-    # b paths: mediated effect of engagement on the outcome through each emotion, (a x b) in
-    # SD units of the outcome. The dummy predictor is not rescaled.
+    # b paths: mediated effect of engagement on the outcome through each emotion, a x b
+    # (raw, as in the paper's Table 6) or a x b in SD units of the outcome ("within").
+    # The dummy predictor is not rescaled.
     expand_grid(type = "b", cond = c("more", "less"), node = em, out = outs) |>
       mutate(res = pmap(list(cond, node, out), \(cd, e, o)
-                        summ(coef(e, cd) * coef(o, paste0(e, "w")) / sd_y[[o]]))),
+                        summ(coef(e, cd) * coef(o, paste0(e, "w")) / b_den[[o]]))),
     # direct paths: engagement -> outcome (standardised on both sides)
     expand_grid(type = "direct", cond = c("more", "less"), out = outs) |>
       mutate(res = map2(cond, out, \(cd, o) summ(coef(o, cd) * sd_x[[cd]] / sd_y[[o]])))
@@ -407,25 +448,46 @@ fig4_paths <- function(model, dat) {
 }
 
 # ---- The original paper's values (Figure 4 / Tables 4-6), for comparison -----------------
+# est = standardised coefficient, post_p = one-tailed posterior p as published (Tables 4-6),
+# star = significance marker as published in Figure 4.
 paper_paths <- bind_rows(
-  tribble(~type, ~cond, ~node, ~est, ~star,
-    "a", "more", "hap",  0.257, "**", "a", "more", "lap", -0.139, "**",
-    "a", "more", "han", -0.048, "",   "a", "more", "lan", -0.064, "*",
-    "a", "less", "hap", -0.411, "**", "a", "less", "lap", -0.332, "**",
-    "a", "less", "han",  0.192, "**", "a", "less", "lan",  0.388, "**"),
-  tribble(~type, ~cond, ~out, ~est, ~star,
-    "direct", "more", "pf",  0.028, "",   "direct", "more", "cc", -0.212, "*",
-    "direct", "less", "pf", -0.198, "**", "direct", "less", "cc", -0.108, ""),
-  tribble(~type, ~cond, ~node, ~out, ~est, ~star,
-    "b", "more", "hap", "pf",  0.140, "*", "b", "less", "hap", "pf", -0.227, "*",
-    "b", "more", "lap", "pf",  0.022, "",  "b", "less", "lap", "pf",  0.057, "",
-    "b", "more", "han", "pf", -0.004, "",  "b", "less", "han", "pf",  0.025, "",
-    "b", "more", "lan", "pf",  0.006, "",  "b", "less", "lan", "pf", -0.055, "",
-    "b", "more", "hap", "cc",  0.043, "",  "b", "less", "hap", "cc", -0.069, "",
-    "b", "more", "lap", "cc",  0.001, "",  "b", "less", "lap", "cc",  0.003, "",
-    "b", "more", "han", "cc",  0.015, "",  "b", "less", "han", "cc", -0.070, "*",
-    "b", "more", "lan", "cc", -0.025, "",  "b", "less", "lan", "cc",  0.175, "*")
+  tribble(~type, ~cond, ~node, ~est, ~post_p, ~star,
+    "a", "more", "hap",  0.257, 0.000, "**", "a", "more", "lap", -0.139, 0.000, "**",
+    "a", "more", "han", -0.048, 0.123, "",   "a", "more", "lan", -0.064, 0.048, "*",
+    "a", "less", "hap", -0.411, 0.000, "**", "a", "less", "lap", -0.332, 0.000, "**",
+    "a", "less", "han",  0.192, 0.000, "**", "a", "less", "lan",  0.388, 0.000, "**"),
+  tribble(~type, ~cond, ~out, ~est, ~post_p, ~star,
+    "direct", "more", "pf",  0.028, 0.284, "",   "direct", "more", "cc", -0.212, 0.001, "*",
+    "direct", "less", "pf", -0.198, 0.000, "**", "direct", "less", "cc", -0.108, 0.077, ""),
+  tribble(~type, ~cond, ~node, ~out, ~est, ~post_p, ~star,
+    "b", "more", "hap", "pf",  0.140, 0.002, "*", "b", "less", "hap", "pf", -0.227, 0.002, "*",
+    "b", "more", "lap", "pf",  0.022, 0.135, "",  "b", "less", "lap", "pf",  0.057, 0.134, "",
+    "b", "more", "han", "pf", -0.004, 0.289, "",  "b", "less", "han", "pf",  0.025, 0.220, "",
+    "b", "more", "lan", "pf",  0.006, 0.255, "",  "b", "less", "lan", "pf", -0.055, 0.228, "",
+    "b", "more", "hap", "cc",  0.043, 0.215, "",  "b", "less", "hap", "cc", -0.069, 0.215, "",
+    "b", "more", "lap", "cc",  0.001, 0.480, "",  "b", "less", "lap", "cc",  0.003, 0.480, "",
+    "b", "more", "han", "cc",  0.015, 0.149, "",  "b", "less", "han", "cc", -0.070, 0.035, "*",
+    "b", "more", "lan", "cc", -0.025, 0.067, "",  "b", "less", "lan", "cc",  0.175, 0.021, "*")
 )
+
+# The paper reports no intervals, so approximate 95% intervals are derived from the published
+# estimate and one-tailed posterior p, assuming a roughly normal posterior:
+#   z = qnorm(1 - p), SE = |est| / z, interval = est +/- 1.96 SE.
+# A path published as p = 0.000 gives no finite SE and is left without an interval, except the
+# key effect (more -> high-arousal positive), which uses the paired-t approximation built from
+# the published coefficients in the `original-study` chunk (original_key_ci).
+# These are rough: p and est are rounded to 3 decimals, and indirect (a x b) posteriors are
+# usually skewed.
+approx_ci <- function(est, p) {
+  se <- ifelse(p > 0, abs(est) / qnorm(1 - p), NA_real_)
+  tibble(lower = est - 1.96 * se, upper = est + 1.96 * se)
+}
+paper_paths <- paper_paths |>
+  bind_cols(approx_ci(paper_paths$est, paper_paths$post_p)) |>
+  mutate(is_key = type == "a" & cond == "more" & node == "hap",
+         lower  = ifelse(is_key, original_key_ci$beta_low,  lower),
+         upper  = ifelse(is_key, original_key_ci$beta_high, upper)) |>
+  select(-is_key)
 
 # ---- Draw Figure 4 -----------------------------------------------------------------------
 plot_fig4 <- function(paths, title = NULL) {
@@ -501,8 +563,8 @@ plot_fig4 <- function(paths, title = NULL) {
     scale_colour_manual(values = cols, guide = "none") +
     coord_cartesian(xlim = c(-2, 17.5), ylim = c(-3.2, 12), clip = "off") +
     labs(title = title,
-         caption = paste0("Standardised coefficients. Black = more than expected engagement; blue = less than expected.\n",
-                          "Emotion-to-outcome arrows show the mediated effect of each condition (more; less).\n",
+         caption = paste0("Coefficients on the original's scales. Black = more than expected engagement; blue = less than expected.\n",
+                          "Emotion-to-outcome arrows show the mediated effect of each condition (more; less), as raw a x b.\n",
                           "* 95% credible interval excludes 0; ** 99% credible interval excludes 0.")) +
     theme_void(base_size = 11) +
     theme(plot.title = element_text(face = "bold", hjust = 0.5),
@@ -521,29 +583,48 @@ planned <- tribble(
   "2. More-than-expected → high-arousal positive → posting frequency (indirect)", "b",   "more", "hap", "pf",
   "3. More-than-expected engagement → content change (direct)",                "direct", "more", NA,    "cc"
 )
-planned_table <- function(paths) {
-  planned |>
-    left_join(select(paper_paths, type, cond, node, out, original = est), by = c("type", "cond", "node", "out")) |>
-    left_join(paths, by = c("type", "cond", "node", "out")) |>
-    transmute(Analysis, Original = sprintf("%.2f", original),
+# `paths` is on the original's scales (the comparison); `paths_within`, if given, adds the
+# preregistered within-person standardisation as an extra column.
+planned_table <- function(paths, paths_within = NULL) {
+  out <- planned |>
+    left_join(select(paper_paths, type, cond, node, out, original = est, o_low = lower,
+                     o_high = upper, o_p = post_p), by = c("type", "cond", "node", "out")) |>
+    left_join(paths, by = c("type", "cond", "node", "out"))
+  if (!is.null(paths_within)) {
+    out <- left_join(out, select(paths_within, type, cond, node, out, w_est = est,
+                                 w_low = lower, w_high = upper),
+                     by = c("type", "cond", "node", "out"))
+  }
+  tab <- transmute(out, Analysis, Original = sprintf("%.2f", original),
+              `Original approx. 95% CI` = ifelse(is.na(o_low), "not derivable",
+                                                 sprintf("[%.2f, %.2f]", o_low, o_high)),
+              `Original posterior p` = sprintf("%.3f", o_p),
               Replication = sprintf("%.2f%s", est, star),
               `95% CrI` = sprintf("[%.2f, %.2f]", lower, upper),
               `Posterior p` = sprintf("%.3f", post_p),
               `CrI includes original` = ifelse(original >= lower & original <= upper, "yes", "no"))
+  if (!is.null(paths_within)) {
+    tab$`Replication, within-SD (prereg) [95% CrI]` <-
+      sprintf("%.2f [%.2f, %.2f]", out$w_est, out$w_low, out$w_high)
+  }
+  tab
 }
 
 # The key statistic: more-than-expected engagement -> high-arousal positive emotions, both in
 # slider points and standardised.
-key_effect <- function(model, dat, paths) {
+key_effect <- function(model, dat, paths, paths_within) {
   draws <- model$draws$b_hap_more
-  std <- filter(paths, type == "a", cond == "more", node == "hap")
+  pick <- \(p) filter(p, type == "a", cond == "more", node == "hap")
+  std <- pick(paths); stw <- pick(paths_within)
   tibble(N = n_distinct(dat$id),
          b = median(draws), b_low = quantile(draws, .025), b_high = quantile(draws, .975),
-         beta = std$est, beta_low = std$lower, beta_high = std$upper, post_p = std$post_p)
+         beta = std$est, beta_low = std$lower, beta_high = std$upper, post_p = std$post_p,
+         beta_w = stw$est, beta_w_low = stw$lower, beta_w_high = stw$upper)
 }
 
 # ---- Coefficient plot: every standardised path, for any number of studies ----------------
-# The original reports no intervals for the standardised paths, so it is drawn as a point.
+# The original's bars are the approximate intervals derived above, drawn dashed; paths it
+# published as p = 0.000 (other than the key effect) have no interval and are drawn as a point.
 path_label <- function(type, cond, node, out) {
   from <- c(more = "More", less = "Less")[cond]
   case_when(type == "a"      ~ paste(from, "→", emotions[node]),
@@ -560,15 +641,18 @@ coef_plot <- function(...) {
            path  = fct_rev(fct_inorder(path_label(type, cond, node, out))),
            type  = factor(type_names[type], levels = type_names))
   colours <- set_names(c("grey45", "#1E6E76", "#B8792A")[seq_along(studies)], names(studies))
+  # The original's intervals are approximations, so they are dashed
+  linetypes <- set_names(ifelse(names(studies) == "Original", "22", "solid"), names(studies))
   dodge <- position_dodge(width = 0.6, orientation = "y", reverse = TRUE)
   ggplot(df, aes(x = est, y = path, colour = Study)) +
     geom_vline(xintercept = 0, colour = "grey70") +
-    geom_linerange(aes(xmin = lower, xmax = upper), position = dodge, na.rm = TRUE) +
+    geom_linerange(aes(xmin = lower, xmax = upper, linetype = Study), position = dodge, na.rm = TRUE) +
     geom_point(position = dodge, size = 2) +
     facet_grid(type ~ ., scales = "free_y", space = "free_y") +
     scale_colour_manual(values = colours) +
-    labs(x = "Standardised coefficient (replication: posterior median and 95% credible interval)",
-         y = NULL, colour = NULL) +
+    scale_linetype_manual(values = linetypes) +
+    labs(x = "Coefficient on the original's scale (replication: posterior median and 95% credible interval;\noriginal: approximate 95% interval derived from published posterior p)",
+         y = NULL, colour = NULL, linetype = NULL) +
     theme_minimal(base_size = 11) +
     theme(legend.position = "top", strip.text.y = element_text(angle = 0, hjust = 0),
           panel.grid.minor = element_blank())
@@ -677,8 +761,12 @@ fit2 <- if (!is.null(phase2)) fit_path_model(phase2)
 #| label: phase-paths
 have_data   <- !is.null(phase1)
 have_phase2 <- !is.null(phase2)
+# On the original's scales (used for every comparison with the original), and the
+# preregistered within-person standardisation, reported alongside
 paths1 <- if (have_data) fig4_paths(fit1, phase1)
 paths2 <- if (have_phase2) fig4_paths(fit2, phase2)
+paths1_within <- if (have_data) fig4_paths(fit1, phase1, scale = "within")
+paths2_within <- if (have_phase2) fig4_paths(fit2, phase2, scale = "within")
 ```
 
 ```{r}
@@ -687,23 +775,29 @@ paths2 <- if (have_phase2) fig4_paths(fit2, phase2)
 fmt_row <- function(study, r) {
   if (is.null(r)) {
     return(tibble(Study = study, N = "", `b (slider points)` = "not yet collected",
-                  `95% CrI` = "", `β` = "", `β 95% CrI` = "", `Posterior p` = ""))
+                  `95% CrI` = "", `β` = "", `β 95% CrI` = "", `Posterior p` = "",
+                  `β within-SD (prereg)` = ""))
   }
   tibble(Study = study, N = as.character(r$N),
          `b (slider points)` = sprintf("%.1f", r$b),
          `95% CrI` = if (is.na(r$b_low)) "" else sprintf("[%.1f, %.1f]", r$b_low, r$b_high),
          `β` = sprintf("%.2f", r$beta),
          `β 95% CrI` = if (is.na(r$beta_low)) "" else sprintf("[%.2f, %.2f]", r$beta_low, r$beta_high),
-         `Posterior p` = if (is.na(r$post_p)) "" else sprintf("%.3f", r$post_p))
+         `Posterior p` = if (is.na(r$post_p)) "" else sprintf("%.3f", r$post_p),
+         `β within-SD (prereg)` = if (is.null(r$beta_w)) "" else
+           sprintf("%.2f [%.2f, %.2f]", r$beta_w, r$beta_w_low, r$beta_w_high))
 }
 bind_rows(
-  fmt_row("Original", tibble(N = original$n, b = original$b_more, b_low = NA, b_high = NA,
-                             beta = original$beta_more, beta_low = NA, beta_high = NA, post_p = NA)),
-  fmt_row("Phase 1: replication", if (have_data) key_effect(fit1, phase1, paths1)),
-  fmt_row("Phase 2: extension", if (have_phase2) key_effect(fit2, phase2, paths2))
+  fmt_row("Original", tibble(N = original$n, b = original$b_more,
+                             b_low = original_key_ci$b_low, b_high = original_key_ci$b_high,
+                             beta = original$beta_more,
+                             beta_low = original_key_ci$beta_low, beta_high = original_key_ci$beta_high,
+                             post_p = 0)),
+  fmt_row("Phase 1: replication", if (have_data) key_effect(fit1, phase1, paths1, paths1_within)),
+  fmt_row("Phase 2: extension", if (have_phase2) key_effect(fit2, phase2, paths2, paths2_within))
 ) |>
-  knitr::kable(align = "lrrrrrr",
-               caption = "Key comparison: effect of more-than-expected engagement (vs expected) on high-arousal positive emotions, within person. b is in 0-100 slider points; β is standardised at the within-person level. Replication values are posterior medians with 95% credible intervals; the original's intervals are not entered here.")
+  knitr::kable(align = "lrrrrrrr",
+               caption = "Key comparison: effect of more-than-expected engagement (vs expected) on high-arousal positive emotions, within person. b is in 0-100 slider points and does not depend on how the effect is standardised. β is on the original's scale (divided by the total SD of the emotion, as the original's published numbers imply); the last column is the preregistered within-person standardisation, which is not on the original's scale. Replication values are posterior medians with 95% credible intervals. The original reports no intervals (posterior p as published, 0.000); its intervals here are approximate, derived from the published coefficients as a paired contrast (see Replication assessment).")
 ```
 
 # Phase 1: Replication
@@ -720,7 +814,7 @@ I wanted to replicate these three main findings in my project.
   
 The main experimental conditions in this study were whether a participant saw expected/more than expected/less than expected engagement (likes and comments) on a picture they select to be "posted". I used the same stimuli, e.g photos and scenario wording, as the original authors. The measures included 8 selected emotions from the PANAS-X scale, posting frequency and content change. The key statistical test I preregistered was a path analysis model with two levels (a within-individuals level and between-individuals level) that used a MCMC Bayesian estimation approach.   
   
-One of the main challenges I predicted before starting the replication project was that I would not find the same results due to a difference in sample population. The original sample consisted of participants from the UK, whereas our sample consisted of participants from the US. As prior research indicated that there may be cross-national differences in the emotional content people spread online, there was a possibility that the sample difference may contribute to different results. 
+One of the main challenges I predicted before starting the replication project was that I would not find the same results due to a difference in sample population. The original sample consisted of an international population, whereas our sample consisted of participants from the US. As prior research indicated that there may be cross-national differences in the emotional content people spread online, there was a possibility that the sample difference may contribute to different results. 
   
 A possible extension to this project would be to explore whether these effects still hold in contexts with very different cultural defaults, e.g East Asian contexts. I could also potentially look at negative comments or dislikes as a form of engagement, and explore how that shapes people's emotional responses to their posts.  
 
@@ -887,13 +981,6 @@ Mplus uses vague default priors and rstan uses weakly informative ones. Mplus an
 
 ### Methods addendum (post data collection)
 
-::: {.callout-tip icon=false}
-## Guidance
-
-Leave this section out of the version you preregister. After data collection, report the
-actual sample and any deviation from the plan above.
-:::
-
 #### Actual sample
 
 ```{r}
@@ -928,8 +1015,6 @@ cat(sprintf("Of %d responses, %d met the exclusion criteria and were analysed.\n
             steps$n[1], steps$n[nrow(steps)]))
 ```
 
-I collected data from 142 people, however we have 158 survey responses as some Prolific participants started the study and then returned it before completing the survey.
-
 ```{r}
 #| label: demographics
 #| eval: !expr have_data
@@ -943,14 +1028,11 @@ attr(phase1, "participants") |>
 
 #### Deviations from the preregistered plan
 
-::: {.callout-tip icon=false}
-## Guidance
-
-Any deviation from the preregistered plan above, or "None". Changes made after seeing data
-belong here even if they seem minor, together with the reason.
-:::
-
 I removed people who were in pilot A and pilot B from the dataset when analyzing the full data.
+
+1 non-binary participant was excluded from the data analysis (I did not add this to my pre-registered exclusion list but it should have been on the list, the original authors also had this exclusion criteria).
+
+During the phase 1 robustness check where an agent did an adversarial protocol review, the evaluation found that two of my comparisons with the original study were not on the original scales. For all 8 engagement -> emotion paths and specifically my key effect, β was divided by the within-person SD of the emotion (about 20) whereas it looks like the original was divided by the total SD (about 32). For the indirect paths in the model, Table 6 in the original paper says it is standardised, but Table 6 valyes are equal to Table 3's a x Table 5's unstandardised b value (and I standardised it previously). The code has now been corrected and the tables, Figure 4, Figure 2 and all captions now say which scale they use. All modified values have been corrected throughout the report. Preregistered values are still present in the report (e.g my key effect 0.37 [0.28, 0.45] is in the last column of both tables). 
 
 ## Results
 
@@ -983,18 +1065,22 @@ effect_tables(fit1)
 
 ### Replication assessment
 
+The original authors reported posterior p-values (Mplus Bayesian significance testing) but not credible intervals. I could not compute the exact credible intervals as their data was not publicly available, and I was unable to get in contact with them to request for it. They argued for statistical significance by checking whether the credible interval excluded 0, but there are inconsistencies where sometimes they used "* for 95%, ** for 99%" in the Fig 4 legend and footers for Tables 3-4, but used "* p < 0.05, ** p < 0.001" for Table 5. They also noted effects with p = .048 (more engagement → low-arousal negative [β = −0.06, Tables 3–4, starred *]) and p = .035 (high-arousal negativity → content change [β is −0.17, starred in Table 5]) for a one-tailed posterior p, but this would have had a 95% interval that includes 0, so they both behaved more like a 90% interval instead (each has a one-tailed p between .025 and .05).
+
+Since each path in the original path analysis model has an estimate and a one-tailed p value, I was able to calculate an approximate interval (assuming that the posterior was roughly normal) using z = qnorm(1 − p), SE = |β|/z, CI = β ± 1.96·SE. For paths reported as p = 0.000, I used the paired-t approximation for the key effect, otherwise it is noted as not derivable. The paired-t interval rests on the residual SD I backed out in the power analysis. However, the residual SD assumes the original's implied SD of high-arousal positive affect (32.1) was a within-person SD while the robustness check suggests it was a total SD, therefore the original's interval that I derived may have been too wide (see Deviations from the preregistered plan for an explanation of the scale issue).
+
 ```{r}
 #| label: comparison
 #| eval: !expr have_data
-planned_table(paths1) |>
-  knitr::kable(align = "lrrrrr",
-               caption = "Preregistered analyses: standardised coefficients, original (Stsiampkouskaya et al., 2021, Figure 4 / Tables 4-6) and Phase 1 replication (posterior median, 95% credible interval, one-tailed posterior p). * 95% and ** 99% credible interval excludes 0.")
+planned_table(paths1, paths1_within) |>
+  knitr::kable(align = "lrrrrrrrr",
+               caption = "Preregistered analyses: standardised coefficients, original (Stsiampkouskaya et al., 2021, Figure 4 / Tables 4-6; one-tailed posterior p as published, approximate 95% interval derived from it) and Phase 1 replication (posterior median, 95% credible interval, one-tailed posterior p), on the original's scales: a paths divided by the total SD of the emotion, direct paths by the within-person SD of the outcome, indirect paths as raw a x b (as in the original's Table 6). The last column is the preregistered within-person standardisation. Replication stars: * 95% and ** 99% credible interval excludes 0.")
 ```
 
 ```{r}
 #| label: fig-comparison
 #| eval: !expr have_data
-#| fig-cap: "Path model, original study (top; Stsiampkouskaya et al., 2021, Figure 4) and Phase 1 replication (bottom). Standardised coefficients."
+#| fig-cap: "Path model, original study (top; Stsiampkouskaya et al., 2021, Figure 4) and Phase 1 replication (bottom), on the original's scales: engagement-to-emotion paths divided by the total SD of the emotion, direct paths by the within-person SD of the outcome, and emotion-to-outcome arrows as raw a x b."
 #| fig-width: 12
 #| fig-height: 15.2
 fig_replication <- plot_fig4(paths1, "Phase 1 replication")
@@ -1005,7 +1091,7 @@ patchwork::wrap_plots(fig_original, fig_replication, ncol = 1)
 ```{r}
 #| label: fig-coefficients
 #| eval: !expr have_data
-#| fig-cap: "Every standardised path in the model, original study (Stsiampkouskaya et al., 2021, Figure 4 / Tables 4-6) and Phase 1 replication. The original reports no intervals for these coefficients; replication bars are 95% credible intervals."
+#| fig-cap: "Every path in the model on the original's scales (as in Figure 4), original study (Stsiampkouskaya et al., 2021, Figure 4 / Tables 4-6) and Phase 1 replication. Replication bars are 95% credible intervals. The original reports no intervals; its dashed bars are approximate 95% intervals derived from the published posterior p, and paths it published as p = 0.000 (other than the key effect) are shown as points."
 #| fig-width: 9
 #| fig-height: 9
 coef_plot(Original = paper_paths, `Phase 1: replication` = paths1)
@@ -1013,13 +1099,13 @@ coef_plot(Original = paper_paths, `Phase 1: replication` = paths1)
 
 ### Exploratory analyses
 
-In exploratory analyses which were not preregistered, there were two indirect paths found in this replication that were not found in the original study. More engagement led to high-arousal positivity which led to less content change (β = -0.19 [-0.39, 0.00]; original: β = 0.04 [not significant in the original]), and less engagement led to less high-arousal positivity which led to more content change (β = 0.13 [0.00, 0.28]; original: β = -0.07 [not significant in the original]). However, both intervals touch 0, so this evidence is weak.
+In exploratory analyses which were not preregistered, there were two indirect paths found in this replication that were not found in the original study. More engagement led to high-arousal positivity which led to less content change (β = -0.20 [-0.44, -0.00]; original: β = 0.04 [p = .215]), and less engagement led to less high-arousal positivity which led to more content change (β = 0.14 [0.00, 0.31]; original: β = -0.07 [p = .215]).
 
 ## Discussion
 
 ### Summary of replication attempt
 
-In general, my findings mostly replicated the original findings, where the key effect replicated (and was stronger than the original), and 2 out of 3 of the additional main analyses replicated (although less engagement -> more low-arousal negativity had a weaker effect than the original). Like the authors' original results, I found that more engagement led to more high arousal positivity (β = 0.37 [0.28, 0.45]; original: β = 0.26). I also found that less engagement led to more low-arousal negativity (β = 0.20 [0.09, 0.30]; original: β = 0.39), and the indirect path where more engagement lead to more high-arousal positivity which led to increased posting frequency (β = 0.20 [0.06, 0.36]; original: β = 0.14). However, I did not replicate the direct effect of engagement on behavior, where more engagement directly lead to less content change (β = 0.12 [−0.06, 0.30]; original: β = -0.21).
+In general, my findings mostly replicated the original findings, where the key effect replicated, and 2 out of 3 of the additional main analyses replicated (although less engagement -> more low-arousal negativity had a weaker effect than the original). Like the authors' original results, I found that more engagement led to more high arousal positivity (β = 0.24 [0.18, 0.30]; original: β = 0.26). I also found that less engagement led to more low-arousal negativity (β = 0.15 [0.07, 0.23]; original: β = 0.39), and the indirect path where more engagement lead to more high-arousal positivity which led to increased posting frequency (β = 0.23 [0.07, 0.42]; original: β = 0.14). However, I did not replicate the direct effect of engagement on behavior, where more engagement directly lead to less content change (β = 0.12 [−0.06, 0.30]; original: β = -0.21).
 
 ### Commentary
 
@@ -1043,9 +1129,11 @@ scientific extension: what question does the added condition answer, and why doe
 the original finding?
 :::
 
-As my replication of the original study mostly succeeded, I will be doing a best-practices upgrade. I will make modifications to the original survey design to improve its precision and trustworthiness. I plan to counterbalance the order of the conditions (not quite sure why the original authors didn't do this, might explain why the less-engagement effects were weaker since that was the last condition and participants are more tired of the study) and add a funnel debrief at the end of the survey and report how many guess the hypotheses. I would also like to a baseline measure of emotions before the first post to check if the ratings in the expected condition are neutral, however I'm not sure if participants will be even more fatigued if they have to complete the PANAS four times in total. 
+As my replication of the original study mostly succeeded, I will be doing a best-practices upgrade. I will make modifications to the original survey design to improve its precision and trustworthiness. I plan to counterbalance the order of the conditions (the original authors reasoned that they did not do this in order to track content change [Section 5.5], however this might explain why the less-engagement effects were weaker since that was the last condition and participants are more tired of the study) and add a funnel debrief at the end of the survey and report how many guess the hypotheses. I would also like to a baseline measure of emotions before the first post to check if the ratings in the expected condition are neutral, however I'm not sure if participants will be even more fatigued if they have to complete the PANAS four times in total. To increase ecological validity, instead of telling participants the number of likes and comments they received, I will display the photo they chose in a phone-style social media post.
 
-If possible, feedback from the class presentation suggested that I should collect UK participants as in the original study - is this feasible? I'm not sure if the IRB would allow us to run participants in a different country? In addition, if we choose to change the sample in addition to making design and measurement changes, this may confound the results as we wouldn't be sure which change led to those results.
+~~If possible, feedback from the class presentation suggested that I should collect UK participants as in the original study - is this feasible? I'm not sure if the IRB would allow us to run participants in a different country? In addition, if we choose to change the sample in addition to making design and measurement changes, this may confound the results as we wouldn't be sure which change led to those results.~~
+
+EDIT (11/15/26): I got permission from the instructor to collect data from UK participants, however, after re-reading the original paper, I realized I had mixed up the participant demographics. The study consisted of an international sample where majority of the participants were from Poland and the UK, not that it was only of participants from the UK. In this case, I will stick to participants in the US (it would not make sense to match my sample to the exact sample of participants the original study, especially as the original authors also note that there are cross-cultural differences in ideal and actual affect), and note this as a limitation of our replication. I have corrected this error throughout the report. 
 
 ## Changes from Phase 1
 
@@ -1062,9 +1150,9 @@ demo; replace them with yours.
 | # | Category | Phase 1 | Phase 2 | Why |
 |---|---|---|---|---|
 | 1 | Design | Fixed order of condition | Counterbalanced order | Reduces order effects |
-| 2 | Checks | No funnel debrief | Funnel debrief at the end of the study | Check how many participants guessed the hypothesis |
-| 3 | Measurement | No baseline measure of emotions | Baseline PANAS measure | Check to make sure expected condition emotions are neutral |
-| 4 (if possible) | Sample | US participants | UK participants | To keep sample the same as original
+| 2 | Design | Stated number of likes and comments | Display number of likes and comments in a social media post | Increases ecological validity |
+| 3 | Checks | No funnel debrief | Funnel debrief at the end of the study | Check how many participants guessed the hypothesis |
+| 4 | Measurement | No baseline measure of emotions | Baseline PANAS measure | Check to make sure expected condition emotions are neutral |
 
 Everything not listed above is identical to Phase 1.
 
@@ -1104,8 +1192,6 @@ Run Phase 2 under a new `EXPERIMENT.id` in `experiment.js` (for example `smith20
 set `experiment_id_phase2` at the top of this file to match, so the two phases' data never mix.
 :::
 
-I plan to use the same analyses and model as Phase 1 on the phase 2 data. 
-
 **Key analysis of interest:**
 
 The association between high arousal positive emotions and the more engagement than expected condition in the path model.
@@ -1117,6 +1203,7 @@ The association between high arousal positive emotions and the more engagement t
 3. The association between content change and the more engagement than expected condition.
 
 New:
+
 4. Order of condition as a predictor for effects on behavior (content change and posting frequency).
 5. Association between baseline emotion ratings and expected engagement condition ratings
 
@@ -1133,8 +1220,9 @@ I will continue using an MCMC Bayesian estimation approach using rstan, and comp
 3. Participants who do not have an Instagram account or do not regularly use Instagram
 4. Participants who did not consent to the study.
 5. Participants who did not complete the study.
+6. Participants who do not identify as a man or a woman.
 
-Prolific screens for country of residence ( maybe UK if possible?), English as a first language and age. 
+Prolific screens for country of residence, English as a first language and age. 
 
 **Funnel debrief** 
 
@@ -1161,15 +1249,15 @@ if (!have_phase2) {
 #| eval: !expr have_phase2
 knitr::kable(attr(phase2, "exclusions"), caption = "Phase 2 participants remaining after each exclusion step.")
 max(summary(fit2$stanfit)$summary[, "Rhat"], na.rm = TRUE)
-planned_table(paths2) |>
-  knitr::kable(align = "lrrrrr",
-               caption = "Preregistered analyses: standardised coefficients, original and Phase 2 (posterior median, 95% credible interval, one-tailed posterior p).")
+planned_table(paths2, paths2_within) |>
+  knitr::kable(align = "lrrrrrrrr",
+               caption = "Preregistered analyses: coefficients on the original's scales, original and Phase 2 (posterior median, 95% credible interval, one-tailed posterior p); last column: preregistered within-person standardisation.")
 ```
 
 ```{r}
 #| label: fig-phase2
 #| eval: !expr have_phase2
-#| fig-cap: "Every standardised path in the model: original study, Phase 1 replication, and Phase 2 extension. Replication bars are 95% credible intervals."
+#| fig-cap: "Every path in the model on the original's scales: original study, Phase 1 replication, and Phase 2 extension. Replication bars are 95% credible intervals; the original's dashed bars are approximate 95% intervals derived from the published posterior p (none for paths published as p = 0.000, other than the key effect)."
 #| fig-width: 9
 #| fig-height: 10
 coef_plot(Original = paper_paths, `Phase 1: replication` = paths1, `Phase 2: extension` = paths2)
