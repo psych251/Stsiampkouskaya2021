@@ -1159,7 +1159,7 @@ demo; replace them with yours.
 |---|---|---|---|---|
 | 1 | Design | Fixed order of condition | Counterbalanced order | Reduces order effects |
 | 2 | Design | Stated number of likes and comments | Display number of likes and comments in a social media post frame | Increases ecological validity |
-| 3 | Checks | No funnel debrief | Funnel debrief at the end of the study | Check how many participants guessed the hypothesis |
+| 3 | Checks | No funnel debrief | Funnel debrief at the end of the study: "Almost done! \n In your own words, what do you think this study was about?" | Check how many participants guessed the hypothesis |
 | 4 | Measurement | No baseline measure of emotions | Baseline PANAS measure | Check to make sure expected condition emotions are neutral |
 | *(Edit during phase 2)* 5 | Design | Number of comments same as number of likes | Number of comments is calculated from usual number of comments | Fixed implementation error
 
@@ -1220,7 +1220,7 @@ I will do the same comparison as phase 1 with the original (does the 95% credibl
 
 **Funnel debrief** 
 
-Participants will be coded as having guessed the hypotheses if they mention that likes or comments affect emotions or posting dcisions. I will report the number and percentage who guessed correctly. Guessing will not be an exclusion criteria, but I will do an exploratory sensitivity analysis to rerun without the people who guessed the hypotheses.
+Participants will be coded as having guessed the hypotheses if they mention that likes or comments affect emotions or posting decisions. I will report the number and percentage who guessed correctly. Guessing will not be an exclusion criteria, but I will do an exploratory sensitivity analysis to rerun without the people who guessed the hypotheses.
 
 **Modelling** 
 
